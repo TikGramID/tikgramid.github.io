@@ -3,6 +3,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <!-- CDN Instagram kadang menolak request dengan Referer asing; tanpa Referer lebih aman. -->
+    <meta name="referrer" content="no-referrer">
     <title>TikGram ID - IG Downloader</title>
     <style>
         body { font-family: 'Segoe UI', sans-serif; background-color: #fafafa; display: flex; justify-content: center; align-items: center; min-height: 100vh; margin: 0; padding: 20px; }
@@ -10,9 +12,10 @@
         h2 { background: -webkit-linear-gradient(45deg, #f09433 0%, #e6683c 25%, #dc2743 50%, #cc2366 75%, #bc1888 100%); -webkit-background-clip: text; -webkit-text-fill-color: transparent; font-size: 28px; margin-bottom: 5px; }
         input { width: 90%; padding: 14px; margin-bottom: 20px; border: 1px solid #dbdbdb; border-radius: 12px; font-size: 14px; background-color: #fafafa; }
         button { width: 100%; padding: 14px; background: linear-gradient(45deg, #f09433 0%, #e6683c 25%, #dc2743 50%, #cc2366 75%, #bc1888 100%); color: white; border: none; border-radius: 12px; font-size: 16px; cursor: pointer; font-weight: bold; }
-        
-        #result { margin-top: 25px; text-align: left; max-height: 400px; overflow-y: auto; }
-        
+        button:disabled { opacity: .6; cursor: default; }
+
+        #result { margin-top: 25px; text-align: left; max-height: 420px; overflow-y: auto; }
+
         .media-item {
             background: #f8f8f8;
             border: 1px solid #eee;
@@ -21,27 +24,58 @@
             margin-bottom: 15px;
             display: flex;
             align-items: center;
-            justify-content: space-between;
         }
-        
+
         .media-thumb {
-            width: 120px;
-            height: 120px;
+            width: 90px;
+            height: 90px;
             object-fit: cover;
             border-radius: 10px;
-            margin-right: 15px;
+            margin-right: 12px;
             background: #ddd;
             box-shadow: 0 4px 8px rgba(0,0,0,0.1);
+            flex-shrink: 0;
         }
-        
+
+        .media-info { flex: 1; min-width: 0; }
+        .media-title { font-weight: bold; font-size: 14px; margin-bottom: 8px; }
+
         .btn-dl-mini {
             background: #0095f6;
             color: white;
-            text-decoration: none;
-            padding: 10px 20px; 
+            border: none;
+            padding: 10px 16px;
             border-radius: 8px;
             font-size: 14px;
             font-weight: bold;
+            cursor: pointer;
+            width: auto;
+            font-family: inherit;
+        }
+        .btn-dl-mini:disabled { opacity: .6; }
+
+        .btn-open-mini {
+            display: inline-block;
+            background: #eee;
+            color: #333;
+            text-decoration: none;
+            padding: 10px 14px;
+            border-radius: 8px;
+            font-size: 13px;
+            font-weight: bold;
+            margin-left: 8px;
+        }
+
+        .ios-hint {
+            background: #fff8e6;
+            border: 1px solid #f0d890;
+            color: #7a5c00;
+            font-size: 12.5px;
+            line-height: 1.55;
+            padding: 10px 12px;
+            border-radius: 10px;
+            margin-bottom: 15px;
+            text-align: left;
         }
 
         .home-btn { display: block; margin-bottom: 20px; text-decoration: none; color: #333; font-weight: bold; font-size: 14px; }
@@ -61,109 +95,120 @@
     <div id="result"></div>
 </div>
 
+<script src="dl.js"></script>
 <script>
+    const dlRegistry = new Map(); // id -> { url, filename, mime }
+    let dlSeq = 0;
+
+    function esc(s) {
+        return String(s == null ? "" : s).replace(/[&<>"']/g, (c) => (
+            { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]
+        ));
+    }
+
     function getProxyImage(url) {
         if (!url) return 'https://placehold.co/120x120?text=No+IMG';
         return `https://wsrv.nl/?url=${encodeURIComponent(url)}&w=120&h=120&output=jpg`;
     }
 
+    // Buat kartu media dengan tombol simpan (kompatibel iPhone) + tombol buka.
+    function mediaCard({ thumb, label, url, mime, prefix }) {
+        const id = "dl" + (++dlSeq);
+        const ext = mime === "video/mp4" ? "mp4" : "jpg";
+        dlRegistry.set(id, { url, filename: TG.safeName(prefix, ext), mime });
+        return `
+            <div class="media-item">
+                <img src="${esc(thumb)}" class="media-thumb" loading="lazy">
+                <div class="media-info">
+                    <div class="media-title">${esc(label)}</div>
+                    <button data-dl="${id}" class="btn-dl-mini">⬇ Download</button>
+                    <a href="${esc(url)}" target="_blank" rel="noopener" class="btn-open-mini">⧉ Buka</a>
+                </div>
+            </div>
+        `;
+    }
+
+    function bindDownloadButtons(root) {
+        root.querySelectorAll("[data-dl]").forEach((btn) => {
+            btn.addEventListener("click", () => {
+                const item = dlRegistry.get(btn.dataset.dl);
+                if (item) TG.saveMedia(item.url, item.filename, item.mime, btn);
+            });
+        });
+    }
+
     async function downloadInstagram() {
-        const inputUrl = document.getElementById('urlInput').value;
+        const inputUrl = document.getElementById('urlInput').value.trim();
         const resultDiv = document.getElementById('result');
-        
+        dlRegistry.clear();
+        dlSeq = 0;
+
         if (!inputUrl) { alert("Harap masukkan link Instagram dulu!"); return; }
         resultDiv.innerHTML = "<p style='text-align:center;'>Sedang mencari... (Tunggu sebentar)</p>";
-        
-        const apiKey = '7a8d839d0dmsh5e778a7aecdf8aep1e7922jsnca9a2ba4b602'; 
+
+        const apiKey = '7a8d839d0dmsh5e778a7aecdf8aep1e7922jsnca9a2ba4b602';
         const encodedUrl = encodeURIComponent(inputUrl);
         const isStory = inputUrl.includes("/stories/");
-        
+
         try {
             const response = await fetch(`https://instagram-downloader-scraper-reels-igtv-posts-stories.p.rapidapi.com/scraper?url=${encodedUrl}`, {
                 method: 'GET', headers: { 'x-rapidapi-key': apiKey, 'x-rapidapi-host': 'instagram-downloader-scraper-reels-igtv-posts-stories.p.rapidapi.com' }
             });
             const data = await response.json();
-            
+
             let htmlContent = "";
-            let autoUrl = ""; 
+            let n = 0;
 
-            // LOGIKA 1: Hasil BANYAK
+            // LOGIKA 1: Hasil BANYAK (slides / story)
             if (data.data && Array.isArray(data.data) && data.data.length > 0) {
-                // Kalau isinya cuma 1, jadikan autoUrl
-                if (data.data.length === 1 && data.data[0].media) {
-                    autoUrl = data.data[0].media;
-                }
-
-                data.data.forEach((item, index) => {
-                    if (item.media) {
-                        let label = isStory ? `Story #${index + 1}` : `Slide #${index + 1}`;
-                        label += item.isVideo ? " (Video)" : " (Foto)";
-                        const rawThumb = item.thumb || item.media; 
-                        const proxyThumb = getProxyImage(rawThumb);
-                        
-                        htmlContent += `
-                            <div class="media-item">
-                                <img src="${proxyThumb}" class="media-thumb">
-                                <div>
-                                    <div style="font-weight:bold; font-size:14px; margin-bottom:5px;">${label}</div>
-                                    <a href="${item.media}" target="_blank" class="btn-dl-mini" download>Download</a>
-                                </div>
-                            </div>
-                        `;
-                    }
+                data.data.forEach((item) => {
+                    if (!item.media) return;
+                    n++;
+                    const isVideo = !!item.isVideo;
+                    const label = (isStory ? `Story #${n}` : `Slide #${n}`) + (isVideo ? " (Video)" : " (Foto)");
+                    const rawThumb = item.thumb || item.media;
+                    htmlContent += mediaCard({
+                        thumb: getProxyImage(rawThumb),
+                        label,
+                        url: item.media,
+                        mime: isVideo ? "video/mp4" : "image/jpeg",
+                        prefix: isVideo ? "ig_video" : "ig_foto",
+                    });
                 });
-            } 
+            }
             // LOGIKA 2: Hasil TUNGGAL
             else if (data.result && data.result[0]) {
                 const item = data.result[0];
                 const mediaUrl = item.url || item.image;
                 const isVideo = !!item.url;
-                
+
                 if (mediaUrl) {
-                    autoUrl = mediaUrl; // AUTO TRIGGER DIAKTIFKAN
-                    
+                    n++;
                     const label = isVideo ? "Video Post" : "Foto Post";
                     const rawThumb = item.cover || mediaUrl;
-                    const proxyThumb = getProxyImage(rawThumb);
-
-                    htmlContent += `
-                        <div class="media-item">
-                            <img src="${proxyThumb}" class="media-thumb">
-                            <div>
-                                <div style="font-weight:bold; font-size:14px; margin-bottom:5px;">${label}</div>
-                                <a href="${mediaUrl}" target="_blank" class="btn-dl-mini" download>Download</a>
-                            </div>
-                        </div>
-                    `;
+                    htmlContent += mediaCard({
+                        thumb: getProxyImage(rawThumb),
+                        label,
+                        url: mediaUrl,
+                        mime: isVideo ? "video/mp4" : "image/jpeg",
+                        prefix: isVideo ? "ig_video" : "ig_foto",
+                    });
                 }
             }
 
-            if(htmlContent) {
-                resultDiv.innerHTML = htmlContent;
-                
-                // --- PAKSA DOWNLOAD OTOMATIS ---
-                if (autoUrl) {
-                    resultDiv.innerHTML = `<p style="color:green; text-align:center; font-weight:bold; font-size:12px;">Mencoba Download Otomatis...</p>` + resultDiv.innerHTML;
-                    
-                    setTimeout(() => { 
-                        // Jurus Klik Bayangan (Shadow Click)
-                        const a = document.createElement('a');
-                        a.href = autoUrl;
-                        a.target = '_blank'; // Buka tab baru biar ke-trigger
-                        a.download = ''; // Minta browser untuk download
-                        document.body.appendChild(a);
-                        a.click();
-                        document.body.removeChild(a);
-                    }, 1000);
-                }
-                // ---------------------------
-
+            if (htmlContent) {
+                // Panduan khusus iPhone (ditampilkan selalu di iOS).
+                const iosHint = TG.isIOS
+                    ? `<div class="ios-hint">📱 <b>Cara simpan ke Galeri (iPhone):</b> ketuk «Download» → tunggu progres → di menu share pilih <b>«Save Video»</b> / <b>«Save Image»</b> → otomatis masuk ke Photos. Jika menu tidak muncul, ketuk tombolnya sekali lagi.</div>`
+                    : "";
+                resultDiv.innerHTML = iosHint + htmlContent;
+                bindDownloadButtons(resultDiv);
             } else {
                 resultDiv.innerHTML = `<p style="color:red; text-align:center;">Gagal. Konten tidak ditemukan.</p>`;
             }
 
-        } catch (error) { 
-            resultDiv.innerHTML = `<p style="color:red; text-align:center;">Error: ${error.message}</p>`; 
+        } catch (error) {
+            resultDiv.innerHTML = `<p style="color:red; text-align:center;">Error: ${esc(error.message)}</p>`;
         }
     }
 </script>
